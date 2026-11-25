@@ -1,10 +1,13 @@
+import { findPhistomefelRing } from "./phistomefel";
+import { findRemotePairs } from "./remotePairs";
+import { createDigger, digCompletePair, removalGroups, shuffleDig } from "./digging";
 export type Grid = number[][];
 export type Pair = { left: Grid; right: Grid };
-export type Technique = "Full House" | "Naked Single" | "Hidden Single" | "Locked Candidates" | "Naked Pair" | "Hidden Pair" | "Naked Triple" | "Hidden Triple" | "Naked Quadruple" | "Hidden Quadruple" | "X-Wing" | "Swordfish" | "Jellyfish" | "W-Wing" | "XY-Wing" | "XYZ-Wing" | "Unique Rectangle" | "ALS" | "AIC" | "Forcing Chains" | "X-Cycles" | "Medusa" | "Sue de Coq" | "Exocet" | "Templates";
+export type Technique = "Full House" | "Naked Single" | "Hidden Single" | "Locked Candidates" | "Naked Pair" | "Hidden Pair" | "Naked Triple" | "Hidden Triple" | "Naked Quadruple" | "Hidden Quadruple" | "X-Wing" | "Swordfish" | "Jellyfish" | "W-Wing" | "XY-Wing" | "XYZ-Wing" | "Unique Rectangle" | "ALS" | "AIC" | "Forcing Chains" | "X-Cycles" | "Medusa" | "Sue de Coq" | "Exocet" | "Templates" | "Remote Pairs" | "Phistomefel Ring";
 
 // Technique vocabulary and rating order imported from the sudokUI project
 // (GPL-3.0-or-later). This variant adds the inter-grid exclusion constraint.
-export const TECHNIQUES: Technique[] = ["Full House", "Naked Single", "Hidden Single", "Locked Candidates", "Naked Pair", "Hidden Pair", "Naked Triple", "Hidden Triple", "Naked Quadruple", "Hidden Quadruple", "X-Wing", "Swordfish", "Jellyfish", "W-Wing", "XY-Wing", "XYZ-Wing", "Unique Rectangle", "ALS", "AIC", "Forcing Chains", "X-Cycles", "Medusa", "Sue de Coq", "Exocet", "Templates"];
+export const TECHNIQUES: Technique[] = ["Full House", "Naked Single", "Hidden Single", "Locked Candidates", "Naked Pair", "Hidden Pair", "Naked Triple", "Hidden Triple", "Naked Quadruple", "Hidden Quadruple", "X-Wing", "Swordfish", "Jellyfish", "W-Wing", "XY-Wing", "XYZ-Wing", "Unique Rectangle", "ALS", "AIC", "Forcing Chains", "X-Cycles", "Medusa", "Sue de Coq", "Exocet", "Templates", "Remote Pairs", "Phistomefel Ring"];
 export const TECHNIQUE_DIFFICULTY: Record<Technique | "Brute Force", number> = {
   "Full House": 4, "Naked Single": 4, "Hidden Single": 14, "Locked Candidates": 50,
   "Naked Pair": 60, "Hidden Pair": 70, "Naked Triple": 80, "Hidden Triple": 100,
@@ -12,7 +15,7 @@ export const TECHNIQUE_DIFFICULTY: Record<Technique | "Brute Force", number> = {
   "Jellyfish": 160, "W-Wing": 150, "XY-Wing": 160, "XYZ-Wing": 180,
   "Unique Rectangle": 220, "ALS": 350, "AIC": 400, "Forcing Chains": 500,
   "X-Cycles": 600, "Medusa": 700, "Sue de Coq": 800, "Exocet": 1200,
-  "Templates": 1500, "Brute Force": 10000,
+  "Templates": 1500, "Remote Pairs": 110, "Phistomefel Ring": 200, "Brute Force": 10000,
 };
 export type CandidateRemoval = { side: 0 | 1; row: number; column: number; digit: number };
 export type WalkthroughTechnique = Technique | "Brute Force";
@@ -107,109 +110,22 @@ export const hasUniqueSolution = (pair: Pair) => countSolutions(pair) === 1;
 export type DiggingMethod = "single" | "matched" | "rotational" | "quadruple";
 
 export function generate(method: DiggingMethod = "single") {
-  const shuffle = <T,>(items: T[]) => [...items].sort(() => Math.random() - .5);
-  const positions = Array.from({ length: 81 }, (_, index) => [Math.floor(index / 9), index % 9] as const);
-  const solved = solve({ left: emptyGrid(), right: emptyGrid() }, true)!;
-  const puzzle: Pair = { left: clone(solved.left), right: clone(solved.right) };
-
-  if (method === "single") {
-    // Establish the split-clue invariant first: every matching coordinate
-    // keeps at most one clue across the two grids. Subsequent single-cell
-    // digging only removes clues, so it cannot violate this invariant.
-    for (const [row, column] of shuffle(positions)) {
-      const firstSide: 0 | 1 = Math.random() < .5 ? 0 : 1;
-      const sides: (0 | 1)[] = [firstSide, firstSide ? 0 : 1];
-      let split = false;
-      for (const side of sides) {
-        const grid = side ? puzzle.right : puzzle.left;
-        const digit = grid[row][column];
-        grid[row][column] = 0;
-        if (hasUniqueSolution(puzzle)) { split = true; break; }
-        grid[row][column] = digit;
-      }
-      if (!split) throw new Error("Unable to establish the split-clue invariant.");
-    }
+  while (true) {
+    const solution = solve({left:emptyGrid(),right:emptyGrid()},true)!;
+    const result = digCompletePair(solution,method,countSolutions);
+    if (!result) continue;
+    if(countSolutions(result.puzzle)!==1)throw new Error("Digging lost uniqueness.");
+    return {...result,solution,solutionCount:1};
   }
-
-  // One shuffled pass is enough: after a clue set fails uniqueness, removing
-  // further clues cannot make that same removal uniquely solvable again.
-  if (method === "matched") {
-    for (const [row, column] of shuffle(positions)) {
-      if (!puzzle.left[row][column] && !puzzle.right[row][column]) continue;
-      const left = puzzle.left[row][column], right = puzzle.right[row][column];
-      puzzle.left[row][column] = 0; puzzle.right[row][column] = 0;
-      if (hasUniqueSolution(puzzle)) continue;
-      puzzle.left[row][column] = left; puzzle.right[row][column] = right;
-    }
-  } else if (method === "quadruple") {
-    // Remove the two rotationally opposite positions from both grids as one
-    // group. This preserves matching clue positions and 180° symmetry in
-    // each grid. At the centre, the rotational pair is one cell, so the
-    // group correctly contains two cells rather than four duplicates.
-    const orbits = positions.filter(([row, column]) => row * 9 + column <= (8 - row) * 9 + (8 - column));
-    for (const [row, column] of shuffle(orbits)) {
-      const mirrorRow = 8 - row, mirrorColumn = 8 - column;
-      const coordinates = row === mirrorRow && column === mirrorColumn
-        ? [[row, column] as const]
-        : [[row, column] as const, [mirrorRow, mirrorColumn] as const];
-      const cells = ([0, 1] as const).flatMap(side => coordinates.map(([r, c]) => ({ grid: side ? puzzle.right : puzzle.left, row: r, column: c, digit: (side ? puzzle.right : puzzle.left)[r][c] })));
-      if (cells.some(cell => !cell.digit)) continue;
-      cells.forEach(cell => { cell.grid[cell.row][cell.column] = 0; });
-      if (hasUniqueSolution(puzzle)) continue;
-      cells.forEach(cell => { cell.grid[cell.row][cell.column] = cell.digit; });
-    }
-  } else if (method === "rotational") {
-    // Test each 180-degree rotational orbit once for each grid. The centre
-    // cell is its own orbit, so it is (correctly) tested as one clue.
-    const orbits = ([0, 1] as const).flatMap(side => positions
-      .filter(([row, column]) => row * 9 + column <= (8 - row) * 9 + (8 - column))
-      .map(([row, column]) => [side, row, column] as const));
-    for (const [side, row, column] of shuffle(orbits)) {
-      const grid = side ? puzzle.right : puzzle.left;
-      const mirrorRow = 8 - row, mirrorColumn = 8 - column;
-      const first = grid[row][column], second = grid[mirrorRow][mirrorColumn];
-      if (!first || !second) continue;
-      grid[row][column] = 0; grid[mirrorRow][mirrorColumn] = 0;
-      if (hasUniqueSolution(puzzle)) continue;
-      grid[row][column] = first; grid[mirrorRow][mirrorColumn] = second;
-    }
-  } else {
-    const clues = shuffle((([0, 1] as const).flatMap(side => positions.map(([row, column]) => [side, row, column] as const))));
-    for (const [side, row, column] of clues) {
-      const grid = side ? puzzle.right : puzzle.left;
-      if (!grid[row][column]) continue;
-      const digit = grid[row][column]; grid[row][column] = 0;
-      if (hasUniqueSolution(puzzle)) continue;
-      grid[row][column] = digit;
-    }
-  }
-  const solutionCount = countSolutions(puzzle);
-  if (method === "single" && positions.some(([row, column]) => Boolean(puzzle.left[row][column]) && Boolean(puzzle.right[row][column]))) {
-    throw new Error("Split-clue generation produced matching givens.");
-  }
-  if (method === "quadruple" && positions.some(([row, column]) => {
-    const mirrorRow = 8 - row, mirrorColumn = 8 - column;
-    return Boolean(puzzle.left[row][column]) !== Boolean(puzzle.right[row][column])
-      || Boolean(puzzle.left[row][column]) !== Boolean(puzzle.left[mirrorRow][mirrorColumn])
-      || Boolean(puzzle.right[row][column]) !== Boolean(puzzle.right[mirrorRow][mirrorColumn]);
-  })) throw new Error("Quadruple digging produced an invalid clue pattern.");
-  if (solutionCount !== 1) throw new Error("Generated puzzle does not have a unique solution.");
-  return { puzzle, solution: solved, solutionCount };
 }
 
 /** Removes every individually removable clue from an already unique paired puzzle. */
-export function digFurther(input: Pair) {
-  const puzzle: Pair = { left: clone(input.left), right: clone(input.right) };
-  if (!hasUniqueSolution(puzzle)) return null;
-  const positions = ([0, 1] as const).flatMap(side => Array.from({ length: 81 }, (_, index) => [side, Math.floor(index / 9), index % 9] as const));
-  for (let index = positions.length - 1; index > 0; index--) { const swap = Math.floor(Math.random() * (index + 1)); [positions[index], positions[swap]] = [positions[swap], positions[index]]; }
-  for (const [side, row, column] of positions) {
-    const grid = side ? puzzle.right : puzzle.left;
-    if (!grid[row][column]) continue;
-    const digit = grid[row][column]; grid[row][column] = 0;
-    if (!hasUniqueSolution(puzzle)) grid[row][column] = digit;
-  }
-  return { puzzle, solution: solve(puzzle)!, solutionCount: 1 };
+export function digFurther(input:Pair) {
+  if(countSolutions(input)!==1)return null;
+  const puzzle={left:clone(input.left),right:clone(input.right)};
+  const digger=createDigger(puzzle,countSolutions);
+  for(const group of shuffleDig(removalGroups(9,"single")))digger.attempt(group);
+  return {puzzle,solution:solve(puzzle)!,solutionCount:1,diggingStats:digger.stats};
 }
 
 /**
@@ -421,7 +337,7 @@ export function buildWalkthrough(puzzle: Pair, solution: Pair): Walkthrough {
     for (const side of [0, 1] as const) for (let row = 0; row < 9; row++) for (let column = 0; column < 9; column++) {
       if ((side ? replay.right : replay.left)[row][column]) candidateStates[side][cellIndex(row, column)] = 0;
     }
-    const advanced = logical ? null : (findLocked(candidateStates) ?? findSubset(candidateStates, false, 2) ?? findSubset(candidateStates, true, 2) ?? findSubset(candidateStates, false, 3) ?? findSubset(candidateStates, true, 3) ?? findSubset(candidateStates, false, 4) ?? findSubset(candidateStates, true, 4) ?? findXWing(candidateStates) ?? findWing(candidateStates, "XY-Wing") ?? findWing(candidateStates, "XYZ-Wing") ?? findWing(candidateStates, "W-Wing"));
+    const advanced = logical ? null : (findLocked(candidateStates) ?? findSubset(candidateStates, false, 2) ?? findSubset(candidateStates, true, 2) ?? findSubset(candidateStates, false, 3) ?? findSubset(candidateStates, true, 3) ?? findRemotePairs(candidateStates,9) ?? findSubset(candidateStates, false, 4) ?? findSubset(candidateStates, true, 4) ?? findXWing(candidateStates) ?? findWing(candidateStates, "XY-Wing") ?? findWing(candidateStates, "XYZ-Wing") ?? findWing(candidateStates, "W-Wing") ?? findPhistomefelRing(replay, candidateStates));
     if (advanced) {
       const removed = advanced.removed.filter(item => !(item.side ? replay.right : replay.left)[item.row][item.column] && Boolean(candidateStates[item.side][cellIndex(item.row, item.column)] & bitFor(item.digit)));
       if (!removed.length) continue;

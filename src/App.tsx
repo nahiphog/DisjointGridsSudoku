@@ -74,7 +74,7 @@ function NerdsnipingPage({onNavigate}:{onNavigate:(page:Page)=>void}) {
  return <main className="page paste-page"><header className="site-header"><div><Brand/><p>Attempt at Nerdsniping</p></div><PageMenu page="nerdsniping" onNavigate={onNavigate}/></header><section className="paste-panel"><p className="eyebrow">TWIN-STRING MUTATOR</p><h2>Create a 162-character twin string</h2><p>Paste any valid 81-character Sudoku grid. There is no clue-count requirement. Grid B keeps the same empty-cell pattern while globally permuting the given digits so matching givens are different.</p><label htmlFor="nerdsniping-string">81-character string<textarea id="nerdsniping-string" value={text} onChange={event=>setText(event.target.value)} placeholder="Paste 81 characters here" spellCheck="false" /></label><p className="character-count">{count} / 81 characters</p><button className="generate-button paste-verify" onClick={convert}>Create twin string</button>{message&&<p className="paste-message">{message}</p>}{result&&<section className="nerdsniping-result"><label htmlFor="nerdsniping-result">162-character result<textarea id="nerdsniping-result" value={result} readOnly spellCheck="false" /></label><button className="outline-button paste-verify" onClick={copy}>{copied?"Copied":"Copy 162-character string"}</button></section>}</section></main>
 }
 function TechniquesPage({onNavigate}:{onNavigate:(page:Page)=>void}) {
-  const catalogue=["Naked Single","Hidden Single","Locked Candidates","Naked Pair","Hidden Pair","Naked Triple","Hidden Triple","Naked Quadruple","Hidden Quadruple","X-Wing","XY-Wing","XYZ-Wing","W-Wing","Brute Force"] as const;
+  const catalogue=["Naked Single","Hidden Single","Locked Candidates","Naked Pair","Hidden Pair","Naked Triple","Hidden Triple","Naked Quadruple","Hidden Quadruple","X-Wing","XY-Wing","XYZ-Wing","W-Wing","Remote Pairs","Phistomefel Ring","Brute Force"] as const;
   return <main className="page techniques-page">
     <header className="site-header"><div><Brand/><p>Techniques</p></div><PageMenu page="techniques" onNavigate={onNavigate}/></header>
     <section className="techniques-panel">
@@ -83,7 +83,7 @@ function TechniquesPage({onNavigate}:{onNavigate:(page:Page)=>void}) {
       <p>The walkthrough’s imported technique catalogue lists the active methods and their difficulty ratings.</p>
       <table>
         <thead><tr><th>Technique</th><th>Difficulty rating</th><th>Status</th></tr></thead>
-        <tbody>{catalogue.map(technique=><tr key={technique}><td>{technique}</td><td>{TECHNIQUE_DIFFICULTY[technique]}</td><td>Active</td></tr>)}</tbody>
+        <tbody>{catalogue.map(technique=><tr key={technique}><td>{technique}</td><td>{TECHNIQUE_DIFFICULTY[technique]}</td><td>{technique==="Phistomefel Ring"?"Active (9×9)":"Active"}</td></tr>)}</tbody>
       </table>
     </section>
   </main>
